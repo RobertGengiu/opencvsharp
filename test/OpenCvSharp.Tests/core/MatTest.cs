@@ -214,7 +214,7 @@ public class MatTest : TestBase
     public void Diag()
     {
         var data = new byte[] { 1, 10, 100 };
-        using var mat = Mat.FromPixelData(3, 1, MatType.CV_8UC1, data);
+        using var mat = Mat.WrapPixelData(3, 1, MatType.CV_8UC1, data);
         using var diag = Mat.Diag(mat);
         Assert.Equal(3, diag.Rows);
         Assert.Equal(3, diag.Cols);
@@ -265,7 +265,7 @@ public class MatTest : TestBase
         // Mat::setTo(InputArray value, ...) treats value as a scalar (one element per channel),
         // not a same-shape fill source - a single-pixel Mat here plays that role.
         using var mat = Mat.ZerosMat(3, 3, MatType.CV_8UC1);
-        using var value = Mat.FromPixelData(1, 1, MatType.CV_8UC1, new byte[] { 7 });
+        using var value = Mat.WrapPixelData(1, 1, MatType.CV_8UC1, new byte[] { 7 });
 
         var ret = mat.SetTo(value);
 
@@ -277,8 +277,8 @@ public class MatTest : TestBase
     [Fact]
     public void Cross()
     {
-        using var a = Mat.FromPixelData(1, 3, MatType.CV_64FC1, new double[] { 1, 0, 0 });
-        using var b = Mat.FromPixelData(1, 3, MatType.CV_64FC1, new double[] { 0, 1, 0 });
+        using var a = Mat.WrapPixelData(1, 3, MatType.CV_64FC1, new double[] { 1, 0, 0 });
+        using var b = Mat.WrapPixelData(1, 3, MatType.CV_64FC1, new double[] { 0, 1, 0 });
 
         using var c = a.Cross(b);
 
@@ -410,7 +410,7 @@ public class MatTest : TestBase
     public void T()
     {
         var data = new byte[] { 1, 10, 100 };
-        using var mat = Mat.FromPixelData(3, 1, MatType.CV_8UC1, data);
+        using var mat = Mat.WrapPixelData(3, 1, MatType.CV_8UC1, data);
         using Mat t = mat.T();
 
         Assert.Equal(1, t.Rows);
@@ -426,7 +426,7 @@ public class MatTest : TestBase
     public void Inv()
     {
         var data = new double[] { 1, 2, 3, 4 };
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_64FC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_64FC1, data);
         using Mat inv = mat.Inv();
 
         Assert.Equal(2, inv.Rows);
@@ -444,8 +444,8 @@ public class MatTest : TestBase
     {
         var data1 = new double[] { 1, 2 };
         var data2 = new double[] { 3, 4 };
-        using var mat1 = Mat.FromPixelData(2, 1, MatType.CV_64FC1, data1);
-        using var mat2 = Mat.FromPixelData(2, 1, MatType.CV_64FC1, data2);
+        using var mat1 = Mat.WrapPixelData(2, 1, MatType.CV_64FC1, data1);
+        using var mat2 = Mat.WrapPixelData(2, 1, MatType.CV_64FC1, data2);
         var dot = mat1.Dot(mat2);
 
         Assert.Equal(data1[0] * data2[0] + data1[1] * data2[1], dot);
@@ -730,7 +730,7 @@ public class MatTest : TestBase
     {
         var data = new byte[] { 0, 128, 255, 1 };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_8UC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_8UC1, data);
         bool success = mat.GetArray(out byte[] data2);
 
         Assert.True(success);
@@ -740,9 +740,7 @@ public class MatTest : TestBase
     [Fact]
     public void GetArrayFailure()
     {
-        var data = new byte[] { 0, 128, 255, 1 };
-
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_64FC4, data);
+        using var mat = new Mat(2, 2, MatType.CV_64FC4);
         Assert.Throws<OpenCvSharpException>(() =>
         {
             mat.GetArray(out byte[] _);
@@ -758,7 +756,7 @@ public class MatTest : TestBase
             {255, 1}
         };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_8UC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_8UC1, data);
         bool success = mat.GetRectangularArray(out byte[,] data2);
 
         Assert.True(success);
@@ -770,7 +768,7 @@ public class MatTest : TestBase
     {
         var data = new short[] { 3, short.MaxValue, short.MinValue, 10000 };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_16SC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_16SC1, data);
         bool success = mat.GetArray(out short[] data2);
 
         Assert.True(success);
@@ -783,7 +781,7 @@ public class MatTest : TestBase
         // ReSharper disable once RedundantExplicitArrayCreation
         var data = new int[] { 3, int.MaxValue, int.MinValue, 65536 };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_32SC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_32SC1, data);
         bool success = mat.GetArray(out int[] data2);
 
         Assert.True(success);
@@ -796,7 +794,7 @@ public class MatTest : TestBase
         // ReSharper disable once RedundantExplicitArrayCreation
         var data = new float[] { 3.14f, float.MaxValue, float.MinValue, 12345.6789f };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_32FC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_32FC1, data);
         bool success = mat.GetArray(out float[] data2);
 
         Assert.True(success);
@@ -809,7 +807,7 @@ public class MatTest : TestBase
         // ReSharper disable once RedundantExplicitArrayCreation
         var data = new double[] { 3.14, double.MaxValue, double.MinValue, double.Epsilon };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_64FC1, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_64FC1, data);
         bool success = mat.GetArray(out double[] data2);
 
         Assert.True(success);
@@ -827,7 +825,7 @@ public class MatTest : TestBase
             new Point(7, 8),
         };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_32SC2, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_32SC2, data);
         bool success = mat.GetArray(out Point[] data2);
 
         Assert.True(success);
@@ -845,7 +843,7 @@ public class MatTest : TestBase
             new Rect(13, 14, 15, 16),
         };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_32SC4, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_32SC4, data);
         bool success = mat.GetArray(out Rect[] data2);
 
         Assert.True(success);
@@ -907,7 +905,7 @@ public class MatTest : TestBase
             new Vec3b(10, 11, 12),
         };
 
-        using var mat = Mat.FromPixelData(2, 2, MatType.CV_8UC3, data);
+        using var mat = Mat.WrapPixelData(2, 2, MatType.CV_8UC3, data);
         bool success = mat.GetArray(out Vec3b[] data2);
 
         Assert.True(success);
@@ -1261,7 +1259,7 @@ public class MatTest : TestBase
             System.Runtime.InteropServices.GCHandle.Alloc(array,
                 System.Runtime.InteropServices.GCHandleType.Pinned);
         var ptr = handle.AddrOfPinnedObject();
-        using var mat1 = Mat.FromPixelData(8, 8, MatType.CV_32FC1, ptr);
+        using var mat1 = Mat.WrapPixelData(8, 8, MatType.CV_32FC1, ptr);
         for (long i = 0; i < 1000000; i++)
         {
             using var mat2 = new Mat();
@@ -1275,6 +1273,36 @@ public class MatTest : TestBase
     /// <summary>
     /// https://github.com/shimat/opencvsharp/issues/684
     /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FromStreamReadsRemainingSegment(bool publiclyVisible)
+    {
+        using var image = new Mat(2, 3, MatType.CV_8UC1, Scalar.All(42));
+        Cv2.ImEncode(".png", image, out var png);
+        var bytes = new byte[png.Length + 10];
+        png.CopyTo(bytes, 7);
+        using var stream = new System.IO.MemoryStream(bytes, 3, png.Length + 4, false, publiclyVisible);
+        stream.Position = 4;
+
+        using var decoded = Mat.FromStream(stream, ImreadModes.Unchanged);
+
+        Assert.Equal(stream.Length, stream.Position);
+        Assert.Equal(image.Size(), decoded.Size());
+        Assert.Equal((byte)42, decoded.At<byte>(1, 2));
+        Assert.Throws<ArgumentException>(() => Mat.FromStream(stream, ImreadModes.Unchanged));
+    }
+
+    [Fact]
+    public void EncodeWritesOnlyTheEncodedBytes()
+    {
+        using var image = new Mat(2, 3, MatType.CV_8UC1, Scalar.All(42));
+        var expected = image.ToBytes();
+        using var stream = new System.IO.MemoryStream();
+        Assert.True(Cv2.ImEncode(".png", image, stream));
+        Assert.Equal(expected, stream.ToArray());
+    }
+
     [Fact]
     public void TestStreamWriting()
     {

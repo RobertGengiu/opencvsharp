@@ -29,11 +29,15 @@ include_directories(${OpenCV_INCLUDE_DIR})
 IF(!EMSCRIPTEN)
 	link_directories(${OpenCV_LIBRARY_DIR} ${OpenCV_LIBRARIES})
 ENDIF()
-IF(APPLE)
-    # Fix linking on 10.14+. See https://stackoverflow.com/questions/54068035
-    # Intel Homebrew: /usr/local/lib; Apple Silicon Homebrew: /opt/homebrew/lib
-    link_directories(/usr/local/lib /opt/homebrew/lib)
-ENDIF()
+if(APPLE)
+    # Apple's linker rescans static archives, so repeated dependencies are unnecessary.
+    if(POLICY CMP0156)
+        cmake_policy(SET CMP0156 NEW)
+    endif()
+    if(POLICY CMP0179)
+        cmake_policy(SET CMP0179 NEW)
+    endif()
+endif()
 
 file(GLOB OPENCVSHARP_FILES *.cpp)
 if(OPENCVSHARP_MINIMAL)
@@ -120,7 +124,11 @@ if(OpenCV_FOUND)
 	#set(LIBS ${LIBS} ${OpenCV_LIBRARIES})
 
 	if(CMAKE_GENERATOR MATCHES "Visual Studio")
-		set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} kernel32.lib user32.lib gdi32.lib winspool.lib comdlg32.lib advapi32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib odbc32.lib odbccp32.lib")
+		# The Visual Studio project template's default libraries, minus odbc32.lib and odbccp32.lib: nothing here
+		# uses ODBC. odbccp32.lib is a static library that carries its own copies of the CRT's Control Flow Guard
+		# objects (guard_*.obj); listed ahead of the CRT, it supplied those instead of LIBCMT, as the linker map
+		# that scripts/generate_sbom.ps1 reads showed.
+		set(CMAKE_CXX_STANDARD_LIBRARIES "${CMAKE_CXX_STANDARD_LIBRARIES} kernel32.lib user32.lib gdi32.lib winspool.lib comdlg32.lib advapi32.lib shell32.lib ole32.lib oleaut32.lib uuid.lib")
 	endif()
 
 	if(EMSCRIPTEN)
@@ -135,6 +143,13 @@ if(OpenCV_FOUND)
 			target_link_options(OpenCvSharpExtern PRIVATE "-Wl,--exclude-libs,$<TARGET_FILE_NAME:libharfbuzz>")
 		endif()
 		target_link_libraries(OpenCvSharpExtern ${OpenCV_LIBRARIES})
+		if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND VCPKG_TARGET_TRIPLET)
+			# OpenCV exports the static TIFF archive without its private codec dependencies.
+			# vcpkg's imported target supplies LZMA, JPEG, and zlib after that archive.
+			find_package(TIFF REQUIRED)
+			target_link_libraries(OpenCvSharpExtern TIFF::TIFF)
+			target_link_options(OpenCvSharpExtern PRIVATE -Wl,-z,defs)
+		endif()
 		if(MSVC AND OPENCVSHARP_GENERATE_LINKER_MAP)
 			target_link_options(OpenCvSharpExtern PRIVATE "/MAP:${CMAKE_CURRENT_BINARY_DIR}/OpenCvSharpExtern.map")
 		endif()
@@ -181,6 +196,55 @@ if(OpenCV_FOUND)
 			endif()
 			target_link_libraries(OpenCvSharpExtern Tesseract::libtesseract)
 		endif()
+	endif()
+
+	if(APPLE)
+		if(POLICY CMP0179)
+			set_property(TARGET OpenCvSharpExtern PROPERTY LINK_LIBRARIES_STRATEGY REORDER_FREELY)
+		endif()
+		# The cached OpenCV text module exports Tesseract as a bare library name.
+		# Use its resolved target so CMake can track the location and dependencies.
+		if(TARGET ocv.3rdparty.tesseract AND TARGET Tesseract::libtesseract)
+			set_property(TARGET ocv.3rdparty.tesseract PROPERTY INTERFACE_LINK_LIBRARIES Tesseract::libtesseract)
+		endif()
+		# Cached LibArchive builds may use optional codecs absent from its exported
+		# dependencies. Link installed codec packages without requiring those features.
+		find_package(lz4 CONFIG QUIET)
+		if(TARGET lz4::lz4)
+			target_link_libraries(OpenCvSharpExtern lz4::lz4)
+		endif()
+		find_package(zstd CONFIG QUIET)
+		if(TARGET zstd::libzstd_static)
+			target_link_libraries(OpenCvSharpExtern zstd::libzstd_static)
+		endif()
+		foreach(framework IN ITEMS AudioToolbox VideoToolbox CoreMedia CoreVideo CoreAudio
+			AVFoundation OpenGL IOSurface QuartzCore CoreFoundation)
+			find_library(OPENCVSHARP_${framework}_FRAMEWORK NAMES ${framework})
+			if(NOT OPENCVSHARP_${framework}_FRAMEWORK)
+				message(FATAL_ERROR "Missing macOS framework: ${framework}")
+			endif()
+			target_link_libraries(OpenCvSharpExtern "${OPENCVSHARP_${framework}_FRAMEWORK}")
+		endforeach()
+		# Some package interfaces mix imported targets with absolute paths to the
+		# same codec archive. Give CMake one identity for each archive before linking.
+		get_property(imported_targets DIRECTORY PROPERTY IMPORTED_TARGETS)
+		foreach(library_target IN LISTS imported_targets)
+			get_target_property(library_type ${library_target} TYPE)
+			if(library_type STREQUAL "INTERFACE_LIBRARY")
+				continue()
+			endif()
+			get_target_property(archive ${library_target} LOCATION)
+			if(NOT archive MATCHES "/lib(jpeg|sharpyuv|webp|webpmux|z)\\.a$")
+				continue()
+			endif()
+			foreach(owner IN LISTS imported_targets)
+				get_target_property(libraries ${owner} INTERFACE_LINK_LIBRARIES)
+				if(libraries AND NOT "${owner}" STREQUAL "${library_target}")
+					string(REPLACE "${archive}" "${library_target}" libraries "${libraries}")
+					set_property(TARGET ${owner} PROPERTY INTERFACE_LINK_LIBRARIES "${libraries}")
+				endif()
+			endforeach()
+		endforeach()
 	endif()
 
 	install(TARGETS OpenCvSharpExtern

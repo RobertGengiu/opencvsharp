@@ -142,7 +142,9 @@ Reuse is not equivalent to retaining every frame. Clone only frames that must re
 
 ## Wrap managed pixel memory carefully
 
-`Mat.FromPixelData` can create a matrix header without copying an existing managed array:
+For an independent snapshot, use `Mat.CopyFromPixelData`. Before replacing a legacy call, check the [migration guide](mat-basics.md#migrate-from-frompixeldata-ocvs005) for stride and lifetime requirements.
+
+`Mat.WrapPixelData` can create a matrix header without copying an existing managed array:
 
 ```csharp
 const int width = 640;
@@ -150,7 +152,7 @@ const int height = 480;
 
 byte[] pixels = new byte[width * height * 3];
 
-using var image = Mat.FromPixelData(
+using var image = Mat.WrapPixelData(
     rows: height,
     cols: width,
     type: MatType.CV_8UC3,
@@ -162,6 +164,21 @@ The array overload pins the managed array while the `Mat` is alive. Changes are 
 The `IntPtr` overload does not own the pointed-to allocation. The caller must keep the memory valid for every native access and release it separately.
 
 Treat a zero-copy matrix as a view over external storage. If it is passed as an output to a function that changes the size or type, OpenCV may replace its backing allocation, after which it no longer represents the original array or pointer. Use `Clone()` when OpenCV should own independent storage.
+
+## Understand Mat loop diagnostics
+
+OpenCvSharp reports two performance suggestions at Info severity by default. Both remain enabled. They flag costs worth checking in hot loops.
+
+- `OCVS002` flags reads of `Rows`, `Cols`, `Width`, `Height` and `Dims` in loop conditions. Each read calls native code via P/Invoke. Cache the value before the loop only if it stays constant.
+- `OCVS003` flags calls to `Row()` or `Col()` inside a loop. Each call crosses the native boundary and creates a managed wrapper and a native Mat header. The pixels are shared. For direct pixel access to a stable 2-D matrix, use the row accessor shown below. When you need a Mat for another OpenCV call, dispose the view with `using`.
+
+To enforce these suggestions as warnings in your project, add the following to `.editorconfig`.
+
+```ini
+[*.cs]
+dotnet_diagnostic.OCVS002.severity = warning
+dotnet_diagnostic.OCVS003.severity = warning
+```
 
 ## Respect stride and continuity
 
@@ -227,7 +244,7 @@ OpenCL operations using `UMat` may be queued asynchronously. Follow [OpenCL Acce
 | Temporary rectangular view | ROI constructor |
 | Independent image owned by the caller | `Clone()` |
 | Copy into a component-owned reusable buffer | `CopyTo()` |
-| View a managed array without copying | `Mat.FromPixelData(Array)` with a short `using` scope |
+| View a managed array without copying | `Mat.WrapPixelData(Array)` with a short `using` scope |
 | Process many same-shaped frames | Reuse destination `Mat` objects |
 
 ## Related guides

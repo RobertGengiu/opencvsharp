@@ -88,10 +88,10 @@ public partial class Mat : CvObject
 
         NativeMethods.HandleException(
             NativeMethods.core_Mat_new12(m.ptr, out var p));
-        pinLifetime = m.pinLifetime?.Ref();
         if (p == IntPtr.Zero)
             throw new OpenCvSharpException("imread failed.");
         InitSafeHandle(p);
+        HeaderPin.Set(ref headerPin, Handle, m.Pin);
     }
 
     /// <summary>
@@ -191,6 +191,7 @@ public partial class Mat : CvObject
         else
             NativeMethods.HandleException(NativeMethods.core_Mat_new5(m.ptr, rowRange, out p));
         InitSafeHandle(p);
+        HeaderPin.Set(ref headerPin, Handle, m.Pin);
         GC.KeepAlive(m);
     }
 
@@ -207,13 +208,14 @@ public partial class Mat : CvObject
     {
         ArgumentNullException.ThrowIfNull(m);
         ArgumentNullException.ThrowIfNull(ranges);
-        if (ranges.Length == 0)
-            throw new ArgumentException("empty ranges", nameof(ranges));
         m.ThrowIfDisposed();
+        if (ranges.Length == 0 || ranges.Length != m.Dims)
+            throw new ArgumentException("Expected one range per dimension.", nameof(ranges));
 
         NativeMethods.HandleException(
             NativeMethods.core_Mat_new6(m.ptr, ranges, out var p));
         InitSafeHandle(p);
+        HeaderPin.Set(ref headerPin, Handle, m.Pin);
         GC.KeepAlive(m);
     }
 
@@ -234,6 +236,7 @@ public partial class Mat : CvObject
         NativeMethods.HandleException(
             NativeMethods.core_Mat_new7(m.ptr, roi, out var p));
         InitSafeHandle(p);
+        HeaderPin.Set(ref headerPin, Handle, m.Pin);
         GC.KeepAlive(m);
     }
 
@@ -250,7 +253,7 @@ public partial class Mat : CvObject
     /// The external data is not automatically de-allocated, so you should take care of it.</param>
     /// <param name="step">Number of bytes each matrix row occupies. The value should include the padding bytes at the end of each row, if any.
     /// If the parameter is missing (set to AUTO_STEP ), no padding is assumed and the actual step is calculated as cols*elemSize() .</param>
-    [Obsolete("Use Mat.FromPixelData instead. This constructor has been deprecated because the introduction of 'nint' made overload resolution confusing.", true)]
+    [Obsolete("Use Mat.WrapPixelData for borrowed storage or Mat.CopyFromPixelData for a copy. This constructor has been deprecated because the introduction of 'nint' made overload resolution confusing.", true)]
     public Mat(int rows, int cols, MatType type, IntPtr data, long step = 0)
     {
         NativeMethods.HandleException(
@@ -271,6 +274,7 @@ public partial class Mat : CvObject
     /// The external data is not automatically de-allocated, so you should take care of it.</param>
     /// <param name="step">Number of bytes each matrix row occupies. The value should include the padding bytes at the end of each row, if any.
     /// If the parameter is missing (set to AUTO_STEP ), no padding is assumed and the actual step is calculated as cols*elemSize() .</param>
+    [Obsolete(BorrowedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
     public static Mat FromPixelData(int rows, int cols, MatType type, IntPtr data, long step = 0)
     {
         NativeMethods.HandleException(
@@ -280,7 +284,7 @@ public partial class Mat : CvObject
 
     /// <summary>
     /// Constructor for matrix headers pointing to user-allocated data.
-    /// **Do not use this constructor directly.** Please use <see cref="FromPixelData(int, int, MatType, IntPtr, long)"/> instead.
+    /// **Do not use this constructor directly.** Please use <see cref="WrapPixelData(int, int, MatType, Array, long)"/> instead.
     /// This constructor was removed from the public API because the introduction of <c>nint</c> in .NET caused overload resolution confusion.
     /// </summary>
     /// <param name="rows">Number of rows in a 2D array.</param>
@@ -295,11 +299,14 @@ public partial class Mat : CvObject
     /// If the parameter is missing (set to AUTO_STEP ), no padding is assumed and the actual step is calculated as cols*elemSize() .</param>
     protected Mat(int rows, int cols, MatType type, Array data, long step = 0)
     {
-        pinLifetime = new ArrayPinningLifetime(data);
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentOutOfRangeException.ThrowIfNegative(step);
+        var bytes = RequiredBytes([rows, cols], type, step == 0 ? [] : [checked((nint)step)]);
+        using var pinLifetime = new ArrayPinningLifetime(data, bytes);
         NativeMethods.HandleException(
-            NativeMethods.core_Mat_new8(rows, cols, type,
-                pinLifetime.DataPtr, new IntPtr(step), out var p));
+            NativeMethods.core_Mat_new8(rows, cols, type, pinLifetime.DataPtr, new IntPtr(step), out var p));
         InitSafeHandle(p);
+        HeaderPin.Set(ref headerPin, Handle, pinLifetime);
     }
 
     /// <summary>
@@ -315,7 +322,8 @@ public partial class Mat : CvObject
     /// The external data is not automatically de-allocated, so you should take care of it.</param>
     /// <param name="step">Number of bytes each matrix row occupies. The value should include the padding bytes at the end of each row, if any.
     /// If the parameter is missing (set to AUTO_STEP ), no padding is assumed and the actual step is calculated as cols*elemSize() .</param>
-    public static Mat FromPixelData(int rows, int cols, MatType type, Array data, long step = 0) 
+    [Obsolete(SharedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
+    public static Mat FromPixelData(int rows, int cols, MatType type, Array data, long step = 0)
         => new (rows, cols, type, data, step);
 
     /// <summary>
@@ -330,28 +338,29 @@ public partial class Mat : CvObject
     /// The external data is not automatically de-allocated, so you should take care of it.</param>
     /// <param name="steps">Array of ndims-1 steps in case of a multi-dimensional array (the last step is always set to the element size). 
     /// If not specified, the matrix is assumed to be continuous.</param>
+    [Obsolete(BorrowedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
     public static Mat FromPixelData(IEnumerable<int> sizes, MatType type, IntPtr data, IEnumerable<long>? steps = null)
+        => new(CreatePixelHeader(sizes, type, data, steps));
+
+    internal static IntPtr CreatePixelHeader(IEnumerable<int> sizes, MatType type, IntPtr data, IEnumerable<long>? steps)
     {
         ArgumentNullException.ThrowIfNull(sizes);
         if (data == IntPtr.Zero)
             throw new ArgumentNullException(nameof(data));
-#pragma warning disable CA1508
-        var sizesArray = sizes as int[] ?? sizes.ToArray();
-#pragma warning restore CA1508
+        var shape = sizes.ToArray();
+        var strides = GetPixelSteps(shape, steps);
+        RequiredBytes(shape, type, strides);
+        return CreatePixelHeader(shape, type, data, strides);
+    }
 
-        IntPtr ptr;
-        if (steps is null)
-        {
-            NativeMethods.HandleException(
-                NativeMethods.core_Mat_new9(sizesArray.Length, sizesArray, type, data, IntPtr.Zero, out ptr));
-        }
+    private static IntPtr CreatePixelHeader(int[] shape, MatType type, IntPtr data, IntPtr[]? strides)
+    {
+        IntPtr p;
+        if (strides is null)
+            NativeMethods.HandleException(NativeMethods.core_Mat_new9(shape.Length, shape, type, data, IntPtr.Zero, out p));
         else
-        {
-            var stepsArray = steps.Select(s => new IntPtr(s)).ToArray();
-            NativeMethods.HandleException(
-                NativeMethods.core_Mat_new9(sizesArray.Length, sizesArray, type, data, stepsArray, out ptr));
-        }
-        return new Mat(ptr);
+            NativeMethods.HandleException(NativeMethods.core_Mat_new9(shape.Length, shape, type, data, strides, out p));
+        return p;
     }
 
     /// <summary>
@@ -371,25 +380,11 @@ public partial class Mat : CvObject
         ArgumentNullException.ThrowIfNull(sizes);
         ArgumentNullException.ThrowIfNull(data);
 
-        pinLifetime = new ArrayPinningLifetime(data);
-#pragma warning disable CA1508
-        var sizesArray = sizes as int[] ?? sizes.ToArray();
-#pragma warning restore CA1508
-        IntPtr p;
-        if (steps is null)
-        {
-            NativeMethods.HandleException(
-                NativeMethods.core_Mat_new9(sizesArray.Length, sizesArray,
-                    type, pinLifetime.DataPtr, IntPtr.Zero, out p));
-        }
-        else
-        {
-            var stepsArray = steps.Select(s => new IntPtr(s)).ToArray();
-            NativeMethods.HandleException(
-                NativeMethods.core_Mat_new9(sizesArray.Length, sizesArray,
-                    type, pinLifetime.DataPtr, stepsArray, out p));
-        }
-        InitSafeHandle(p);
+        var shape = sizes.ToArray();
+        var strides = GetPixelSteps(shape, steps);
+        using var pinLifetime = new ArrayPinningLifetime(data, RequiredBytes(shape, type, strides));
+        InitSafeHandle(CreatePixelHeader(shape, type, pinLifetime.DataPtr, strides));
+        HeaderPin.Set(ref headerPin, Handle, pinLifetime);
     }
 
     /// <summary>
@@ -404,7 +399,8 @@ public partial class Mat : CvObject
     /// The external data is not automatically de-allocated, so you should take care of it.</param>
     /// <param name="steps">Array of ndims-1 steps in case of a multi-dimensional array (the last step is always set to the element size). 
     /// If not specified, the matrix is assumed to be continuous.</param>
-    public static Mat FromPixelData(IEnumerable<int> sizes, MatType type, Array data, IEnumerable<long>? steps = null) 
+    [Obsolete(SharedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
+    public static Mat FromPixelData(IEnumerable<int> sizes, MatType type, Array data, IEnumerable<long>? steps = null)
         => new (sizes, type, data, steps);
 
     /// <summary>
@@ -504,10 +500,8 @@ public partial class Mat : CvObject
         if (stream.Length > int.MaxValue)
             throw new ArgumentException("Not supported stream (too long)");
 
-        using var memoryStream = new MemoryStream();
-        stream.CopyTo(memoryStream);
-
-        return FromImageData(memoryStream.ToArray(), mode);
+        var data = StreamBuffer.ReadRemaining(stream);
+        return data.IsEmpty ? ImDecode(Array.Empty<byte>(), mode) : ImDecode(data, mode);
     }
 
     /// <summary>
@@ -1112,9 +1106,10 @@ public partial class Mat : CvObject
     public UMat GetUMat(AccessFlag accessFlags, UMatUsageFlags usageFlags)
     {
         ThrowIfDisposed();
+        var hostDataStart = DataStart;
         NativeMethods.HandleException(
             NativeMethods.core_Mat_getUMat(Handle, (int)accessFlags, (int)usageFlags, out var matPtr));
-        return new UMat(matPtr);
+        return new UMat(matPtr, Pin, hostDataStart);
     }
 
     /// <summary>
@@ -1127,7 +1122,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_col(Handle, x, out var matPtr));
-        return new Mat(matPtr);
+        return CreateView(matPtr);
     }
 
     /// <summary>
@@ -1141,7 +1136,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_colRange(Handle, startCol, endCol, out var matPtr));
-        return new Mat(matPtr);
+        return CreateView(matPtr);
     }
 
     /// <summary>
@@ -1173,7 +1168,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_row(Handle, y, out var matPtr));
-        return new Mat(matPtr);
+        return CreateView(matPtr);
     }
 
     /// <summary>
@@ -1187,7 +1182,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_rowRange(Handle, startRow, endRow, out var matPtr));
-        return new Mat(matPtr);
+        return CreateView(matPtr);
     }
 
     /// <summary>
@@ -1219,8 +1214,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_diag(Handle, (int)d, out var ret));
-        var retVal = new Mat(ret);
-        return retVal;
+        return CreateView(ret);
     }
 
     /// <summary>
@@ -1313,8 +1307,15 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(m);
 
+        m.ThrowIfDisposed();
+        var depth = type?.Value ?? -1;
+        // A borrowed header can alias the destination without carrying its own pin.
+        var replacePin = depth < 0 && !ReferenceEquals(this, m) &&
+            (Pin is not null || (m.Pin is not null && DataStart != m.DataStart));
         NativeMethods.HandleException(
-            NativeMethods.core_Mat_assignTo(Handle, m.CvPtr, type?.Value ?? -1));
+            NativeMethods.core_Mat_assignTo(Handle, m.CvPtr, depth));
+        if (replacePin)
+            HeaderPin.Set(ref m.headerPin, m.Handle, Pin);
 
         GC.KeepAlive(m);
     }
@@ -1364,9 +1365,7 @@ public partial class Mat : CvObject
 
         NativeMethods.HandleException(
             NativeMethods.core_Mat_reshape1(Handle, cn, rows, out var ret));
-
-        var retVal = new Mat(ret);
-        return retVal;
+        return CreateView(ret);
     }
 
     /// <summary>
@@ -1382,9 +1381,7 @@ public partial class Mat : CvObject
 
         NativeMethods.HandleException(
             NativeMethods.core_Mat_reshape2(Handle, cn, newDims.Length, newDims, out var ret));
-
-        var retVal = new Mat(ret);
-        return retVal;
+        return CreateView(ret);
     }
 
     /// <summary>
@@ -1400,8 +1397,7 @@ public partial class Mat : CvObject
         NativeMethods.HandleException(
             NativeMethods.core_Mat_reshapeMatShape(
                 Handle, cn, newShape.NativeDims, newShape.NativeSizes, (int)newShape.Layout, newShape.Channels, out var ret));
-
-        return new Mat(ret);
+        return CreateView(ret);
     }
 
     /// <summary>
@@ -2046,8 +2042,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_adjustROI(Handle, dtop, dbottom, dleft, dright, out var ret));
-        var retVal = new Mat(ret);
-        return retVal;
+        return CreateView(ret);
     }
         
     /// <summary>
@@ -2068,11 +2063,7 @@ public partial class Mat : CvObject
         ThrowIfDisposed();
         NativeMethods.HandleException(
             NativeMethods.core_Mat_subMat1(Handle, rowStart, rowEnd, colStart, colEnd, out var ret));
-        var retVal = new Mat(ret);
-
-        // If this is a managed array, keep the array pinned as long as the Mat is alive
-        retVal.pinLifetime = pinLifetime?.Ref();
-        return retVal;
+        return CreateView(ret);
     }
 
     /// <summary>
@@ -2117,14 +2108,13 @@ public partial class Mat : CvObject
     public Mat SubMat(Range[] ranges)
     {
         ArgumentNullException.ThrowIfNull(ranges);
-        if (ranges.Length == 0)
-            throw new ArgumentException("empty ranges", nameof(ranges));
         ThrowIfDisposed();
+        if (ranges.Length == 0 || ranges.Length != Dims)
+            throw new ArgumentException("Expected one range per dimension.", nameof(ranges));
 
         NativeMethods.HandleException(
             NativeMethods.core_Mat_subMat2(Handle, ranges.Length, ranges, out var ret));
-        var retVal = new Mat(ret);
-        return retVal;
+        return CreateView(ret);
     }
 
     /// <summary>
@@ -2643,7 +2633,9 @@ public partial class Mat : CvObject
     /// <returns></returns>
     [Obsolete("Use At<T>(row, col) for occasional access, or AsRows<T>() for high-performance loops. " +
               "GetGenericIndexer uses Marshal.PtrToStructure which is slower than both alternatives.")]
-    public Indexer<T> GetGenericIndexer<T>() where T : struct
+    public Indexer<T> GetGenericIndexer<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors)] T>()
+        where T : struct
     {
         return new Indexer<T>(this);
     }
@@ -2663,7 +2655,9 @@ public partial class Mat : CvObject
     /// <typeparam name="T"></typeparam>
     [Obsolete("Use At<T>(row, col) for occasional access, or AsRows<T>() for high-performance loops. " +
               "This class uses Marshal.PtrToStructure which is slower than both alternatives.")]
-    public sealed class Indexer<T> : MatIndexer<T> where T : struct
+    public sealed class Indexer<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors)] T>
+        : MatIndexer<T> where T : struct
     {
         private readonly long ptrVal;
 
@@ -2882,7 +2876,9 @@ public partial class Mat : CvObject
     /// <typeparam name="T"></typeparam>
     /// <param name="i0">Index along the dimension 0</param>
     /// <returns>A value to the specified array element.</returns>
-    public T Get<T>(int i0) where T : struct
+    public T Get<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors)] T>(int i0)
+        where T : struct
     {
         var p = Ptr(i0);
         return Marshal.PtrToStructure<T>(p);
@@ -2895,7 +2891,9 @@ public partial class Mat : CvObject
     /// <param name="i0">Index along the dimension 0</param>
     /// <param name="i1">Index along the dimension 1</param>
     /// <returns>A value to the specified array element.</returns>
-    public T Get<T>(int i0, int i1) where T : struct
+    public T Get<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors)] T>(int i0, int i1)
+        where T : struct
     {
         var p = Ptr(i0, i1);
         return Marshal.PtrToStructure<T>(p);
@@ -2909,7 +2907,9 @@ public partial class Mat : CvObject
     /// <param name="i1">Index along the dimension 1</param>
     /// <param name="i2">Index along the dimension 2</param>
     /// <returns>A value to the specified array element.</returns>
-    public T Get<T>(int i0, int i1, int i2) where T : struct
+    public T Get<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors)] T>(int i0, int i1, int i2)
+        where T : struct
     {
         var p = Ptr(i0, i1, i2);
         return Marshal.PtrToStructure<T>(p);
@@ -2921,7 +2921,9 @@ public partial class Mat : CvObject
     /// <typeparam name="T"></typeparam>
     /// <param name="idx">Array of Mat::dims indices.</param>
     /// <returns>A value to the specified array element.</returns>
-    public T Get<T>(params int[] idx) where T : struct
+    public T Get<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.NonPublicConstructors)] T>(params int[] idx)
+        where T : struct
     {
         var p = Ptr(idx);
         return Marshal.PtrToStructure<T>(p);
@@ -3334,8 +3336,7 @@ public partial class Mat : CvObject
     public void WriteToStream(Stream stream, string ext = ".png", ImageEncodingParam[]? prms = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var imageBytes = ToBytes(ext, prms);
-        stream.Write(imageBytes, 0, imageBytes.Length);
+        Cv2.ImEncode(ext, this, stream, prms);
     }
 
     #endregion
@@ -3357,11 +3358,11 @@ public partial class Mat : CvObject
     }
 
     /// <summary>
-    /// Creates type-specific Mat instance from this.
+    /// Creates a type-specific Mat instance from this matrix.
     /// </summary>
-    /// <typeparam name="TMat"></typeparam>
+    /// <typeparam name="TMat">A Mat type with a public constructor that accepts this matrix.</typeparam>
     /// <returns></returns>
-    public TMat Cast<TMat>()
+    public TMat Cast<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMat>()
         where TMat : Mat
     {
         var type = typeof(TMat);

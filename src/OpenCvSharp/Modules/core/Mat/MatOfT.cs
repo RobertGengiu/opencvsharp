@@ -178,6 +178,7 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <param name="step">Number of bytes each matrix row occupies. The value should include the padding bytes at the end of each row, if any.
     /// If the parameter is missing (set to AUTO_STEP ), no padding is assumed and the actual step is calculated as cols*elemSize() .</param>
 #pragma warning disable CA1000
+    [Obsolete(BorrowedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
     public static Mat<TElem> FromPixelData(int rows, int cols, IntPtr data, long step = 0)
 #pragma warning restore CA1000
     {
@@ -198,6 +199,7 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <param name="step">Number of bytes each matrix row occupies. The value should include the padding bytes at the end of each row, if any.
     /// If the parameter is missing (set to AUTO_STEP ), no padding is assumed and the actual step is calculated as cols*elemSize() .</param>
 #pragma warning disable CA1000
+    [Obsolete(SharedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
     public static Mat<TElem> FromPixelData(int rows, int cols, Array data, long step = 0)
 #pragma warning restore CA1000
         => new (rows, cols, data, step);
@@ -229,31 +231,10 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <param name="steps">Array of ndims-1 steps in case of a multi-dimensional array (the last step is always set to the element size). 
     /// If not specified, the matrix is assumed to be continuous.</param>
 #pragma warning disable CA1000
+    [Obsolete(BorrowedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
     public static Mat<TElem> FromPixelData(IEnumerable<int> sizes, IntPtr data, IEnumerable<long>? steps = null)
 #pragma warning restore CA1000
-    {
-        ArgumentNullException.ThrowIfNull(sizes);
-        if (data == IntPtr.Zero)
-            throw new ArgumentNullException(nameof(data));
-#pragma warning disable CA1508
-        var sizesArray = sizes as int[] ?? sizes.ToArray();
-#pragma warning restore CA1508
-        var type = GetMatType();
-
-        IntPtr p;
-        if (steps is null)
-        {
-            NativeMethods.HandleException(
-                NativeMethods.core_Mat_new9(sizesArray.Length, sizesArray, type, data, IntPtr.Zero, out p));
-        }
-        else
-        {
-            var stepsArray = steps.Select(s => new IntPtr(s)).ToArray();
-            NativeMethods.HandleException(
-                NativeMethods.core_Mat_new9(sizesArray.Length, sizesArray, type, data, stepsArray, out p));
-        }
-        return new Mat<TElem>(p);
-    }
+        => new(CreatePixelHeader(sizes, GetMatType(), data, steps));
 
     /// <summary>
     /// constructor for matrix headers pointing to user-allocated data
@@ -265,8 +246,118 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// The external data is not automatically de-allocated, so you should take care of it.</param>
     /// <param name="steps">Array of ndims-1 steps in case of a multi-dimensional array (the last step is always set to the element size). 
     /// If not specified, the matrix is assumed to be continuous.</param>
+    [Obsolete(SharedPixelDataMessage, DiagnosticId = PixelDataDiagnosticId, UrlFormat = PixelDataMigrationUrl)]
     public Mat(IEnumerable<int> sizes, Array data, IEnumerable<long>? steps = null)
         : base(sizes, GetMatType(), data, steps)
+    {
+    }
+
+#pragma warning disable CA1000
+    /// <summary>
+    /// Copies a 2-D pixel buffer into independent, contiguous OpenCV storage.
+    /// The array is pinned only during the copy and can be reused immediately afterwards.
+    /// </summary>
+    /// <param name="rows">Positive number of rows.</param>
+    /// <param name="cols">Positive number of columns.</param>
+    /// <param name="data">Pinnable array containing raw pixel bytes in the specified layout.</param>
+    /// <param name="step">Source row stride in bytes, or zero for tightly packed rows.</param>
+    /// <returns>A copy of the pixels without padding or format conversion.</returns>
+    public static Mat<TElem> CopyFromPixelData(int rows, int cols, Array data, long step = 0)
+        => new(CopyPixelBuffer(CopyLayout(rows, cols, step), GetMatType(), data));
+
+    /// <summary>
+    /// Copies a 2-D pixel buffer into independent, contiguous OpenCV storage.
+    /// The caller owns the buffer and must keep it readable until this method returns.
+    /// </summary>
+    /// <param name="rows">Number of rows.</param>
+    /// <param name="cols">Number of columns.</param>
+    /// <param name="data">Address of the first pixel. The caller must supply enough bytes for the specified layout.</param>
+    /// <param name="step">Source row stride in bytes, or zero for tightly packed rows.</param>
+    /// <returns>A copy of the pixels without padding or format conversion.</returns>
+    public static Mat<TElem> CopyFromPixelData(int rows, int cols, IntPtr data, long step = 0)
+        => new(CopyPixelBuffer(CopyLayout(rows, cols, step), GetMatType(), data));
+
+    /// <summary>
+    /// Copies an N-dimensional pixel buffer into independent, contiguous OpenCV storage.
+    /// The array is pinned only during the copy and can be reused immediately afterwards.
+    /// </summary>
+    /// <param name="sizes">Positive size of each dimension, or an empty sequence for a scalar.</param>
+    /// <param name="data">Pinnable array containing raw pixel bytes in the specified layout.</param>
+    /// <param name="steps">Byte strides for all dimensions except the last. Omit for dense storage.</param>
+    /// <returns>A copy of the pixels without padding or format conversion.</returns>
+    public static Mat<TElem> CopyFromPixelData(IEnumerable<int> sizes, Array data, IEnumerable<long>? steps = null)
+        => new(CopyPixelBuffer(CopyLayout(sizes, steps), GetMatType(), data));
+
+    /// <summary>
+    /// Copies an N-dimensional pixel buffer into independent, contiguous OpenCV storage.
+    /// The caller owns the buffer and must keep it readable until this method returns.
+    /// </summary>
+    /// <param name="sizes">Positive size of each dimension, or an empty sequence for a scalar.</param>
+    /// <param name="data">Address of the first pixel. The caller must supply enough bytes for the specified layout.</param>
+    /// <param name="steps">Byte strides for all dimensions except the last. Omit for dense storage.</param>
+    /// <returns>A copy of the pixels without padding or format conversion.</returns>
+    public static Mat<TElem> CopyFromPixelData(IEnumerable<int> sizes, IntPtr data, IEnumerable<long>? steps = null)
+        => new(CopyPixelBuffer(CopyLayout(sizes, steps), GetMatType(), data));
+
+    /// <summary>
+    /// Pins an array and shares pixel writes in both directions without copying.
+    /// </summary>
+    /// <remarks>
+    /// Do not reuse or pool the array while views are active. Keep the Mat alive while native code
+    /// retains untracked aliases. Reallocating a Mat detaches it from the array.
+    /// Provide the full row stride for every row, including padding after the last row.
+    /// </remarks>
+    /// <param name="rows">Number of rows.</param>
+    /// <param name="cols">Number of columns.</param>
+    /// <param name="data">Pinnable array containing the pixel buffer.</param>
+    /// <param name="step">Row stride in bytes, or zero for tightly packed rows.</param>
+    public static Mat<TElem> WrapPixelData(int rows, int cols, Array data, long step = 0)
+        => new(PixelLayout(rows, cols, step), data);
+
+    /// <summary>
+    /// Borrows a pixel buffer without copying or freeing it.
+    /// </summary>
+    /// <remarks>
+    /// Keep the storage valid through every view and pending operation. Pin managed storage yourself.
+    /// Provide the full row stride for every row, including padding after the last row.
+    /// </remarks>
+    /// <param name="rows">Number of rows.</param>
+    /// <param name="cols">Number of columns.</param>
+    /// <param name="data">Address of caller-owned storage with sufficient capacity.</param>
+    /// <param name="step">Row stride in bytes, or zero for tightly packed rows.</param>
+    public static Mat<TElem> WrapPixelData(int rows, int cols, IntPtr data, long step = 0)
+        => new(BorrowPixelBuffer(PixelLayout(rows, cols, step), GetMatType(), data));
+
+    /// <summary>
+    /// Pins an array and shares pixel writes in both directions without copying.
+    /// </summary>
+    /// <remarks>
+    /// Do not reuse or pool the array while views are active. Keep the Mat alive while native code
+    /// retains untracked aliases. Reallocating a Mat detaches it from the array.
+    /// Provide complete strides, including padding after the last row and plane.
+    /// </remarks>
+    /// <param name="sizes">Dimension sizes, or an empty sequence for a scalar.</param>
+    /// <param name="data">Pinnable array containing the pixel buffer.</param>
+    /// <param name="steps">Byte strides for all dimensions except the last. Omit for dense storage.</param>
+    public static Mat<TElem> WrapPixelData(IEnumerable<int> sizes, Array data, IEnumerable<long>? steps = null)
+        => new(PixelLayout(sizes, steps), data);
+
+    /// <summary>
+    /// Borrows a pixel buffer without copying or freeing it.
+    /// </summary>
+    /// <remarks>
+    /// Keep the storage valid through every view and pending operation. Pin managed storage yourself.
+    /// Provide complete strides, including padding after the last row and plane.
+    /// </remarks>
+    /// <param name="sizes">Dimension sizes, or an empty sequence for a scalar.</param>
+    /// <param name="data">Address of caller-owned storage with sufficient capacity.</param>
+    /// <param name="steps">Byte strides for all dimensions except the last. Omit for dense storage.</param>
+    public static Mat<TElem> WrapPixelData(IEnumerable<int> sizes, IntPtr data, IEnumerable<long>? steps = null)
+        => new(BorrowPixelBuffer(PixelLayout(sizes, steps), GetMatType(), data));
+#pragma warning restore CA1000
+
+    private Mat((int[] Sizes, nint[]? Strides) layout, Array data)
+        : base(layout, GetMatType(), data)
     {
     }
 
@@ -526,9 +617,7 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <returns></returns>
     public Mat<TElem> Reshape(int rows)
     {
-#pragma warning disable CA2000 
-        var result = base.Reshape(0, rows);
-#pragma warning restore CA2000 
+        using var result = base.Reshape(0, rows);
         return Wrap(result);
     }
 
@@ -539,9 +628,7 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <returns></returns>
     public Mat<TElem> Reshape(int[] newDims)
     {
-#pragma warning disable CA2000 
-        var result = base.Reshape(0, newDims);
-#pragma warning restore CA2000
+        using var result = base.Reshape(0, newDims);
         return Wrap(result);
     }
 
@@ -571,9 +658,7 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <returns></returns>
     public new Mat<TElem> SubMat(int rowStart, int rowEnd, int colStart, int colEnd)
     {
-#pragma warning disable CA2000 
-        var result = base.SubMat(rowStart, rowEnd, colStart, colEnd);
-#pragma warning restore CA2000 
+        using var result = base.SubMat(rowStart, rowEnd, colStart, colEnd);
         return Wrap(result);
     }
 
@@ -607,9 +692,7 @@ public class Mat<TElem> : Mat, IEnumerable<TElem>
     /// <returns></returns>
     public new Mat<TElem> SubMat(Range[] ranges)
     {
-#pragma warning disable CA2000 
-        var result = base.SubMat(ranges);
-#pragma warning restore CA2000 
+        using var result = base.SubMat(ranges);
         return Wrap(result);
     }
 
